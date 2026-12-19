@@ -498,6 +498,7 @@ private:
 	void watch_select_sub(int idx);
 	void watch_load_addon_subtitles();
 	void watch_add_subtitles(std::vector<SubtitleTrack> tracks);
+	void watch_group_subtitles_by_language();
 	void watch_enrich_subtitle_params();
 	void watch_auto_subtitles();
 	void watch_next_episode();

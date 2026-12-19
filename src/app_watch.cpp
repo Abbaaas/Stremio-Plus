@@ -936,9 +936,61 @@ void App::watch_add_subtitles(std::vector<SubtitleTrack> tracks) {
 		sub.url = track.url;
 		w_subs_.push_back(std::move(sub));
 	}
+	watch_group_subtitles_by_language();
 	watch_auto_subtitles();
 	if (menu_visible) watch_build_menu();
 	dirty_all();
+}
+
+// Providers answer one at a time, so without this the menu reads
+// English (OpenSubtitles), Arabic (OpenSubtitles), English (SubDL), Arabic (SubDL).
+// Group addon tracks by language instead: preferred languages first, then the
+// order each language first appeared; inside a language, follow the addon order.
+// Embedded tracks stay first, in their original order.
+void App::watch_group_subtitles_by_language() {
+	if (w_subs_.size() < 2) return;
+	const auto prefs = pref_sub_langs();
+	auto lang_rank = [&](const std::string& lang) {
+		return size_t(std::find(prefs.begin(), prefs.end(), lang) - prefs.begin());
+	};
+	std::vector<std::string> first_seen;
+	for (const auto& s : w_subs_)
+		if (s.embedded < 0 && std::find(first_seen.begin(), first_seen.end(), s.lang) == first_seen.end())
+			first_seen.push_back(s.lang);
+	auto seen_rank = [&](const std::string& lang) {
+		return size_t(std::find(first_seen.begin(), first_seen.end(), lang) - first_seen.begin());
+	};
+	auto addon_rank = [&](const std::string& name) {
+		for (size_t i = 0; i < addons_.size(); i++)
+			if (addons_[i]->name == name) return i;
+		return addons_.size();
+	};
+	// Remember the selected track so the selection survives the reorder.
+	const WatchSub* active = (w_sub_active_ >= 0 && w_sub_active_ < int(w_subs_.size())) ? &w_subs_[w_sub_active_] : nullptr;
+	const std::string active_url = active ? active->url : "";
+	const int active_embedded = active ? active->embedded : -1;
+
+	std::stable_sort(w_subs_.begin(), w_subs_.end(), [&](const WatchSub& a, const WatchSub& b) {
+		const bool ae = a.embedded >= 0, be = b.embedded >= 0;
+		if (ae != be) return ae;   // embedded tracks first
+		if (ae) return false;      // keep embedded order
+		const auto ap = lang_rank(a.lang), bp = lang_rank(b.lang);
+		if (ap != bp) return ap < bp;
+		const auto as = seen_rank(a.lang), bs = seen_rank(b.lang);
+		if (as != bs) return as < bs;
+		return addon_rank(a.addon) < addon_rank(b.addon);
+	});
+
+	if (active) {
+		for (size_t i = 0; i < w_subs_.size(); i++) {
+			const auto& s = w_subs_[i];
+			if ((active_embedded >= 0 && s.embedded == active_embedded) ||
+			    (active_embedded < 0 && s.embedded < 0 && s.url == active_url)) {
+				w_sub_active_ = int(i);
+				break;
+			}
+		}
+	}
 }
 
 void App::watch_enrich_subtitle_params() {
